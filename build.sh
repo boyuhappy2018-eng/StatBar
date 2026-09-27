@@ -6,12 +6,18 @@ BUILD_DIR="$PROJECT_DIR/build"
 APP_DIR="$BUILD_DIR/StatBar.app"
 CONTROLS_DIR="$APP_DIR/Contents/PlugIns/StatBarControls.appex"
 DEFAULT_SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
-COMPAT_SDK_PATH="/Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk"
-SDK_PATH="${STATBAR_SDK_PATH:-$DEFAULT_SDK_PATH}"
-if [[ -z "${STATBAR_SDK_PATH:-}" && -d "$COMPAT_SDK_PATH" ]]; then
-  SDK_PATH="$COMPAT_SDK_PATH"
-fi
-CONTROLS_SDK_PATH="${STATBAR_CONTROLS_SDK_PATH:-$DEFAULT_SDK_PATH}"
+COMPAT_SDK_PATH="$DEFAULT_SDK_PATH"
+# SwiftUI macros in the macOS 27 Command Line Tools currently fail to load.
+# Prefer an installed macOS 26 SDK until that toolchain issue is resolved.
+for candidate in /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk \
+                 /Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk; do
+  if [[ -d "$candidate" ]]; then
+    COMPAT_SDK_PATH="$candidate"
+    break
+  fi
+done
+SDK_PATH="${STATBAR_SDK_PATH:-$COMPAT_SDK_PATH}"
+CONTROLS_SDK_PATH="${STATBAR_CONTROLS_SDK_PATH:-$SDK_PATH}"
 CACHE_DIR="$BUILD_DIR/cache/clang"
 CONTROLS_CACHE="$BUILD_DIR/cache/control-modules"
 CONTROLS_OVERLAY="$BUILD_DIR/cache/control-sdk-overlay"

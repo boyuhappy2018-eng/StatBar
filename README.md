@@ -20,6 +20,14 @@ StatBar is a native macOS menu bar system monitor for Apple Silicon and macOS 14
 
 ## Build and Run
 
+### Download the macOS app
+
+Download the latest `StatBar-…-AppleSilicon.dmg` from [GitHub Releases](https://github.com/boyuhappy2018-eng/StatBar/releases/latest). Open the DMG, drag **StatBar** to **Applications**, then launch it from Applications. Requires an Apple Silicon Mac and macOS 14 or later.
+
+This community build is ad-hoc signed and has not been notarized by Apple. On first launch, macOS may block it. If you trust this download, try opening StatBar once, then go to **System Settings → Privacy & Security → Open Anyway** and confirm. Do not disable Gatekeeper system-wide. The release includes a SHA-256 checksum for verifying the downloaded DMG.
+
+### Build from source
+
 Requirements:
 
 - Apple Silicon Mac running macOS 14 or later
@@ -40,6 +48,14 @@ To install it in the current user's Applications folder and launch it:
 ```sh
 ./install.sh
 ```
+
+To create a redistributable DMG from the current source:
+
+```sh
+./package-dmg.sh
+```
+
+The DMG and its SHA-256 checksum are written to `dist/`.
 
 On macOS 26, if StatBar does not appear after its first launch, allow it under System Settings → Menu Bar.
 
