@@ -36,6 +36,6 @@ codesign --verify --deep --strict "$VOLUME_DIR/StatBar.app"
 
 hdiutil create -srcfolder "$VOLUME_DIR" -volname "StatBar $VERSION" \
   -fs HFS+ -format UDZO -ov "$DMG_PATH"
-shasum -a 256 "$DMG_PATH" > "$DMG_PATH.sha256"
+(cd "$DIST_DIR" && shasum -a 256 "${DMG_PATH:t}" > "${DMG_PATH:t}.sha256")
 echo "Created: $DMG_PATH"
 echo "SHA-256: $(shasum -a 256 "$DMG_PATH" | awk '{print $1}')"
