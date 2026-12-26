@@ -347,16 +347,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        if s.showFanInMenu {
-            let fan1 = monitor.fans.indices.contains(0) ? "\(Int(monitor.fans[0].currentRPM))" : "—"
-            let fan2 = monitor.fans.indices.contains(1) ? "\(Int(monitor.fans[1].currentRPM))" : "—"
-            if s.menuBarStyle == .clean {
-                let text = monitor.fans.count > 1 ? "F \(fan1)/\(fan2)" : "F \(fan1)"
-                segments.append(.init(kind: .single(text, .labelColor)))
-            } else if monitor.fans.count <= 1 {
-                segments.append(.init(kind: .stacked("FAN", fan1, .labelColor)))
+        // Hide fan readouts automatically on fanless Macs (e.g. MacBook Air) instead of showing "—".
+        if s.showFanInMenu, !monitor.fans.isEmpty {
+            let fan1 = "\(Int(monitor.fans[0].currentRPM))"
+            if monitor.fans.count == 1 {
+                if s.menuBarStyle == .clean {
+                    segments.append(.init(kind: .single("F \(fan1)", .labelColor)))
+                } else {
+                    segments.append(.init(kind: .stacked("FAN", fan1, .labelColor)))
+                }
             } else {
-                segments.append(.init(kind: .stacked("F1 \(fan1)", "F2 \(fan2)", .labelColor)))
+                let fan2 = "\(Int(monitor.fans[1].currentRPM))"
+                if s.menuBarStyle == .clean {
+                    segments.append(.init(kind: .single("F \(fan1)/\(fan2)", .labelColor)))
+                } else {
+                    segments.append(.init(kind: .stacked("F1 \(fan1)", "F2 \(fan2)", .labelColor)))
+                }
             }
         }
 
