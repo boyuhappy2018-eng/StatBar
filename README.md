@@ -1,21 +1,28 @@
 # StatBar
 
-StatBar is a native macOS menu bar system monitor for Apple Silicon and macOS 14+. It displays temperature and fan speeds in the menu bar and provides a complete system dashboard.
+StatBar is a native macOS menu bar system monitor for Apple Silicon and macOS 14+. It displays customizable live telemetry in the menu bar and provides a complete, multi-theme system dashboard with built-in GitHub updates.
+
+## What's New in 1.1.0
+
+- **Strengthened Fan Safety & Control**: Apple Silicon automatic-mode restoration resets both per-fan mode keys (`F<id>Md`) and `Ftst`; continuous 95°C thermal failsafe now runs inside `heartbeat` and `watchdog` during manual holds; fan curves yield back to macOS 0 RPM fan stop at `0%`; manual slider overrides disable curve fighting; editable curve temperatures with live curve preview.
+- **Verified Telemetry Accuracy**: Correct Apple Silicon E/P core topology from `IODeviceTree` with overflow-safe unsigned 32-bit tick deltas; deduplicated HID die sensors preserving peak hot-spot temperatures; Activity Monitor–aligned Memory accounting (`App + Wired + Compressed` vs `Cached Files`); 64-bit network byte counters (`NET_RT_IFLIST2`) with OS primary-interface routing; fixed GPU model name and `0–100%` utilization scaling; fixed Apple Silicon `BatteryData` health readout; Finder-aligned disk capacities and external-drive fallback; timezone-aware, null-safe Open-Meteo weather parsing with built-in city search.
+- **Built-In Update Checker & In-App Installer**: Automatic and manual GitHub Releases check, update notifications, release notes preview, native DMG download with live progress, CryptoKit SHA-256 checksum verification, and atomic in-app swap & relaunch.
+- **6 Visual Themes & 3 Interface Layouts**: Switch live between *Frost Glass*, *Midnight Obsidian*, *Aurora Mesh*, *Warm Paper*, *Solar Amber*, and *Terminal Mono*; choose *Standard Sidebar*, *Compact HUD*, or *Telemetry Cockpit* (with live circular dial gauges); customize menu bar items (Temperature, Fans, CPU %, Network) and style (*Compact Stacked*, *Capsule Pill*, *Clean Inline*).
 
 ## Features
 
-- Total and per-core CPU usage, 1/5/15-minute load averages, uptime, active processes, and history
-- GPU utilization and memory when the hardware exposes matching IORegistry data
-- Memory usage, pressure, wired memory, compression, cache, and swap
-- Capacity for all mounted volumes, system-drive S.M.A.R.T. status, and live physical-disk I/O
-- Active network interface, Wi-Fi name, private IP, live and cumulative throughput, and history
-- Internal battery charge, state, remaining time, health, cycles, voltage, current, power, and compatible Bluetooth-device batteries
-- AppleSMC temperature, power, voltage, and current sensors
-- Every exposed fan, individual manual RPM, individual or global automatic mode, and a three-point temperature curve
-- Hardware minimum/maximum RPM limits, low-speed rejection at 95°C, and a 45-second failsafe watchdog
-- Multi-time-zone clocks, seven days of local calendar events, Open-Meteo hourly and weekly weather, sunrise, sunset, and moon phase
-- Optional public IP lookup, disabled by default and limited to ipify.org
-- CPU, temperature, low-battery, low-disk, and connectivity alerts
+- Total and per-core E/P CPU usage, cluster averages, 1/5/15-minute load averages, uptime, sortable active processes (CPU & Memory), and switchable history charts
+- GPU model name, Device/Renderer/Tiler utilization, and in-use system memory via IORegistry
+- Activity Monitor–aligned Memory usage (`App`, `Wired`, `Compressed`, `Cached`, `Swap`) with stacked breakdown bar and pressure state
+- Capacity for all mounted volumes (Finder base-10 units), system-drive S.M.A.R.T. status, and per-drive physical I/O rates
+- Primary active network interface routing, 64-bit cumulative totals, Wi-Fi SSID, private IP, live throughput, multi-interface status, and optional public IP lookup
+- Internal battery charge, AC/charging state, remaining time, hardware health, cycles, signed current, voltage, power, and compatible Bluetooth-device batteries
+- Deduplicated Apple Silicon HID + AppleSMC temperature, power, voltage, and current sensors with live search
+- Every exposed fan, individual manual RPM, individual or global automatic mode, and an editable three-point temperature curve with live graph
+- Hardware minimum/maximum RPM limits, continuous 95°C thermal failsafe during manual holds, and a 45-second launchd failsafe watchdog
+- Live 1-second multi-time-zone world clocks (add/remove inline), chronologically sorted 7-day calendar events, Open-Meteo city search, timezone-aware hourly/weekly weather, sunrise, sunset, and moon phase
+- Built-in GitHub update check, notifications, SHA-256 verification, and one-click in-app install & relaunch
+- 6 visual themes, 3 interface layouts, and 3 menu bar styles
 - Local settings only, with no analytics, ads, or telemetry
 
 ## Build and Run
@@ -24,7 +31,7 @@ StatBar is a native macOS menu bar system monitor for Apple Silicon and macOS 14
 
 Download the latest `StatBar-…-AppleSilicon.dmg` from [GitHub Releases](https://github.com/boyuhappy2018-eng/StatBar/releases/latest). Open the DMG, drag **StatBar** to **Applications**, then launch it from Applications. Requires an Apple Silicon Mac and macOS 14 or later.
 
-This community build is ad-hoc signed and has not been notarized by Apple. On first launch, macOS may block it. If you trust this download, try opening StatBar once, then go to **System Settings → Privacy & Security → Open Anyway** and confirm. Do not disable Gatekeeper system-wide. The release includes a SHA-256 checksum for verifying the downloaded DMG.
+This community build is ad-hoc signed and has not been notarized by Apple. On first launch, macOS may block it. If you trust this download, try opening StatBar once, then go to **System Settings → Privacy & Security → Open Anyway** and confirm. Do not disable Gatekeeper system-wide. The release includes a SHA-256 checksum for verifying the downloaded DMG (which the built-in updater verifies automatically).
 
 ### Build from source
 
@@ -33,8 +40,6 @@ Requirements:
 - Apple Silicon Mac running macOS 14 or later
 - Xcode Command Line Tools or Xcode with a compatible macOS SDK
 - A macOS 26 SDK only if you want the optional Control Center launcher
-
-`build.sh` selects an installed compatible SDK, builds the native app and helper, and includes the Control Center extension when a macOS 26 SDK is available. Advanced users can override SDK paths with `STATBAR_SDK_PATH` and `STATBAR_CONTROLS_SDK_PATH`.
 
 ```sh
 git clone https://github.com/boyuhappy2018-eng/StatBar.git
@@ -66,26 +71,13 @@ Reading SMC data does not require administrator privileges. The first attempt to
 - `/Library/PrivilegedHelperTools/com.statbar.SMCHelper`
 - `/Library/LaunchDaemons/com.statbar.fan-watchdog.plist`
 
-The helper accepts only constrained fan commands; it cannot execute arbitrary paths or write arbitrary SMC keys. Quitting StatBar restores automatic control. The launchd watchdog also restores automatic control after a crash or more than 45 seconds without a heartbeat. The helper can be removed from Settings.
+The helper accepts only constrained fan commands; it cannot execute arbitrary paths or write arbitrary SMC keys. Quitting StatBar restores automatic control. Both the 10-second heartbeat and the 15-second launchd watchdog continuously enforce the 95°C thermal failsafe while fans are forced, and the watchdog restores automatic control after a crash or more than 45 seconds without a heartbeat. The helper can be upgraded or removed from Settings.
 
 Fan control always carries hardware risk. Apple does not expose a supported third-party fan-write API, and some chips or firmware may reject SMC writes. StatBar never bypasses the RPM range reported by the hardware.
 
-## Data Accuracy
-
-CPU, memory, disk, network, and battery metrics use macOS system interfaces. Fan and thermal telemetry use AppleSMC and Apple Silicon HID interfaces, which Apple does not publicly document as a stable third-party API. StatBar filters calibration and limit values, labels raw sensor sources, and refreshes live values at the configured interval, but model-specific differences are still possible.
-
-Memory Use excludes reclaimable inactive file cache and displays the macOS memory-pressure state separately. Fan RPM is reported exactly as AppleSMC returns it; `0 RPM` can be valid on models that support fan stop.
-
-## Known Limitations
-
-- Wi-Fi SSID access may require Location Services on newer macOS versions.
-- GPU metrics, frequencies, and some sensors depend on what each model exposes through IORegistry or AppleSMC.
-- Per-app network/disk traffic, exact CPU/GPU frequency, and a signed and notarized updater are not included in version 1.0.
-- Current builds use local ad-hoc signing. Public distribution requires an Apple Developer ID signature and notarization.
-
 ## Security
 
-The privileged helper is optional and required only for fan writes. It accepts a constrained command set, validates administrator membership and hardware RPM limits, rejects unsafe low-speed writes at 95°C, and uses a 45-second watchdog to restore automatic control. See `SECURITY.md` before enabling or modifying fan control.
+The privileged helper is optional and required only for fan writes. In-app updates verify the published `.sha256` checksum before staging any downloaded disk image. See `SECURITY.md` before enabling or modifying fan control.
 
 The original StatBar code is published without an additional project license. Third-party portions retain their respective licenses.
 

@@ -4,12 +4,17 @@ import ServiceManagement
 @MainActor
 final class SettingsStore: ObservableObject {
     @Published var value: AppSettings {
-        didSet { save() }
+        didSet {
+            guard !ephemeral else { return }
+            save(loginItemChanged: value.launchAtLogin != oldValue.launchAtLogin)
+        }
     }
 
     private let defaultsKey = "StatBar.Settings.v1"
+    private let ephemeral: Bool
 
-    init() {
+    init(ephemeral: Bool = false) {
+        self.ephemeral = ephemeral
         if let data = UserDefaults.standard.data(forKey: defaultsKey),
            let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
             value = decoded
@@ -24,10 +29,12 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    private func save() {
+    private func save(loginItemChanged: Bool) {
         guard let data = try? JSONEncoder().encode(value) else { return }
         UserDefaults.standard.set(data, forKey: defaultsKey)
-        syncLoginItem()
+        if loginItemChanged {
+            syncLoginItem()
+        }
     }
 
     private func syncLoginItem() {
@@ -36,8 +43,7 @@ final class SettingsStore: ObservableObject {
             if value.launchAtLogin, service.status != .enabled { try service.register() }
             if !value.launchAtLogin, service.status == .enabled { try service.unregister() }
         } catch {
-            // This can fail while running an unbundled debug executable. The
-            // setting is retained and retried after the app bundle launches.
+            // Can fail while running an unbundled debug executable.
         }
     }
 }

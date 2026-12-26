@@ -1,8 +1,12 @@
-import Foundation
+import CHIDBridge
 import Darwin
+import Foundation
 import SMCCore
 
 private let heartbeatPath = "/var/run/com.statbar.fan-heartbeat"
+private let helperVersionString = "StatBarSMCHelper 1.1"
+private let thermalFailsafeCelsius = 95.0
+private let minimumHighTempFraction = 0.80
 
 private func fail(_ message: String, code: Int32 = 1) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
@@ -37,15 +41,66 @@ private func clearHeartbeat() {
     try? FileManager.default.removeItem(atPath: heartbeatPath)
 }
 
+/// Reads the hottest valid temperature across both Apple Silicon HID die sensors
+/// and trusted live SMC thermal keys, matching the main StatBar monitor.
 private func hottestKnownTemperature(_ smc: SMC) -> Double {
-    let common = ["TC0P", "TC0D", "TC0F", "TG0P", "TG0D", "Tp0P", "Ts0P", "Tm0P"]
-    var keys = common
-    for prefix in ["Tp", "Te", "Tg", "Tm", "Ts"] {
-        for suffix in 0...31 { keys.append(String(format: "%@%02X", prefix, suffix)) }
+    var readings = [Double]()
+
+    #if arch(arm64)
+    if let hidTemps = SBAppleSiliconSensors(0xff00, 0x0005, 15) {
+        for (name, number) in hidTemps {
+            let lower = name.lowercased()
+            if lower.contains("tcal") || lower.contains("calibration") { continue }
+            let value = number.doubleValue
+            if value > 10 && value < 130 { readings.append(value) }
+        }
     }
-    return keys.compactMap { smc.value(for: $0) }
-        .filter { $0 > 1 && $0 < 130 }
-        .max() ?? 0
+    let smcKeys = [
+        "TC0P", "TC0D", "TC0F", "TG0P", "TG0D", "Ts0P", "Tm0P", "TB0T",
+        "Te04", "Te05", "Te06", "Tg04", "Tg05"
+    ]
+    #else
+    var smcKeys = ["TC0P", "TC0D", "TC0F", "TG0P", "TG0D", "Ts0P", "Tm0P", "TB0T"]
+    for prefix in ["TC", "TG"] {
+        for suffix in 0...15 { smcKeys.append(String(format: "%@%02X", prefix, suffix)) }
+    }
+    #endif
+
+    for key in smcKeys {
+        if let value = smc.value(for: key), value.isFinite, value > 10, value < 130 {
+            readings.append(value)
+        }
+    }
+    return readings.max() ?? 0
+}
+
+private func enforceThermalFailsafeIfNeeded(
+    smc: SMC,
+    fans: [SMCFanInfo],
+    pendingTargets: [Int: Int] = [:]
+) -> (triggered: Bool, hottest: Double) {
+    let hottest = hottestKnownTemperature(smc)
+    guard hottest >= thermalFailsafeCelsius else { return (false, hottest) }
+
+    let unsafeFanExists = fans.contains { fan in
+        let effectiveRPM: Double?
+        if let requested = pendingTargets[fan.id] {
+            effectiveRPM = Double(requested)
+        } else if fan.isForced {
+            effectiveRPM = fan.targetRPM > 0 ? fan.targetRPM : fan.currentRPM
+        } else {
+            effectiveRPM = nil
+        }
+        guard let rpm = effectiveRPM else { return false }
+        return rpm < fan.maximumRPM * minimumHighTempFraction
+    }
+
+    if unsafeFanExists {
+        _ = smc.resetAllFans()
+        clearHeartbeat()
+        return (true, hottest)
+    }
+    return (false, hottest)
 }
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -53,13 +108,15 @@ guard let command = arguments.first else {
     fail("Usage: StatBarSMCHelper list | set FAN RPM | set-all FAN RPM [FAN RPM ...] | auto FAN|all | heartbeat | watchdog | version", code: 64)
 }
 
+if command == "version" {
+    print(helperVersionString)
+    exit(0)
+}
+
 let smc = SMC.shared
 guard smc.isAvailable else { fail("Unable to connect to AppleSMC.", code: 69) }
 
 switch command {
-case "version":
-    print("StatBarSMCHelper 1.0")
-
 case "list":
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -73,17 +130,21 @@ case "set":
           let fanID = Int(arguments[1]), let requested = Int(arguments[2]) else {
         fail("Usage: set FAN RPM", code: 64)
     }
-    guard let fan = smc.fans().first(where: { $0.id == fanID }) else { fail("Fan not found.", code: 65) }
+    let fans = smc.fans()
+    guard let fan = fans.first(where: { $0.id == fanID }) else { fail("Fan not found.", code: 65) }
     guard requested >= Int(fan.minimumRPM), requested <= Int(fan.maximumRPM) else {
         fail("RPM must be within the hardware range \(Int(fan.minimumRPM))…\(Int(fan.maximumRPM)).", code: 65)
     }
-    let hottest = hottestKnownTemperature(smc)
-    if hottest >= 95, requested < Int(fan.maximumRPM * 0.8) {
-        _ = smc.resetAllFans()
-        clearHeartbeat()
-        fail("Temperature reached \(Int(hottest))°C; low RPM was rejected and automatic control restored.", code: 70)
+    let check = enforceThermalFailsafeIfNeeded(smc: smc, fans: fans, pendingTargets: [fanID: requested])
+    if check.triggered {
+        fail("Temperature reached \(Int(check.hottest))°C; low RPM was rejected and automatic control restored.", code: 70)
     }
-    guard smc.setFan(id: fanID, rpm: requested) else { fail("SMC rejected the fan write.", code: 74) }
+    // Create/refresh heartbeat BEFORE forcing SMC so watchdog cannot race the write.
+    touchHeartbeat()
+    guard smc.setFan(id: fanID, rpm: requested) else {
+        if smc.fans().allSatisfy({ !$0.isForced }) { clearHeartbeat() }
+        fail("SMC rejected the fan write.", code: 74)
+    }
     touchHeartbeat()
     print("OK fan=\(fanID) rpm=\(requested)")
 
@@ -94,6 +155,7 @@ case "set-all":
     }
     let fans = smc.fans()
     var targets = [(fan: SMCFanInfo, rpm: Int)]()
+    var targetMap = [Int: Int]()
     for index in stride(from: 1, to: arguments.count, by: 2) {
         guard let fanID = Int(arguments[index]), let requested = Int(arguments[index + 1]),
               let fan = fans.first(where: { $0.id == fanID }) else {
@@ -103,13 +165,13 @@ case "set-all":
             fail("Fan \(fanID) RPM must be within \(Int(fan.minimumRPM))…\(Int(fan.maximumRPM)).", code: 65)
         }
         targets.append((fan, requested))
+        targetMap[fanID] = requested
     }
-    let hottest = hottestKnownTemperature(smc)
-    if hottest >= 95, targets.contains(where: { $0.rpm < Int($0.fan.maximumRPM * 0.8) }) {
-        _ = smc.resetAllFans()
-        clearHeartbeat()
-        fail("Temperature reached \(Int(hottest))°C; low RPM was rejected and automatic control restored.", code: 70)
+    let check = enforceThermalFailsafeIfNeeded(smc: smc, fans: fans, pendingTargets: targetMap)
+    if check.triggered {
+        fail("Temperature reached \(Int(check.hottest))°C; low RPM was rejected and automatic control restored.", code: 70)
     }
+    touchHeartbeat()
     for target in targets {
         guard smc.setFan(id: target.fan.id, rpm: target.rpm) else {
             _ = smc.resetAllFans()
@@ -138,13 +200,37 @@ case "auto":
 
 case "heartbeat":
     requireRootAndAdmin()
-    if smc.fans().contains(where: { $0.isForced }) { touchHeartbeat() }
+    let fans = smc.fans()
+    if fans.contains(where: { $0.isForced }) {
+        // Continuous thermal protection during manual fan holds.
+        let check = enforceThermalFailsafeIfNeeded(smc: smc, fans: fans)
+        if check.triggered {
+            fail("THERMAL_FAILSAFE: Temperature reached \(Int(check.hottest))°C; automatic fan control restored.", code: 70)
+        }
+        touchHeartbeat()
+    } else {
+        clearHeartbeat()
+    }
     print("OK heartbeat")
 
 case "watchdog":
     requireRootAndAdmin()
+    let fans = smc.fans()
+    let anyForced = fans.contains(where: { $0.isForced })
+
+    // Always enforce thermal failsafe even while heartbeats are fresh.
+    if anyForced {
+        let check = enforceThermalFailsafeIfNeeded(smc: smc, fans: fans)
+        if check.triggered {
+            print("WATCHDOG thermal failsafe restored automatic fan control at \(Int(check.hottest))°C")
+            exit(0)
+        }
+    }
+
     guard let attributes = try? FileManager.default.attributesOfItem(atPath: heartbeatPath),
-          let modified = attributes[.modificationDate] as? Date else { exit(0) }
+          let modified = attributes[.modificationDate] as? Date else {
+        exit(0)
+    }
     if Date().timeIntervalSince(modified) > 45 {
         if smc.resetAllFans() {
             clearHeartbeat()

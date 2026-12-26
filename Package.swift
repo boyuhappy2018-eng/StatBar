@@ -28,12 +28,13 @@ let package = Package(
                 .linkedFramework("UserNotifications"),
                 .linkedFramework("EventKit"),
                 .linkedFramework("CoreWLAN"),
-                .linkedFramework("ServiceManagement")
+                .linkedFramework("ServiceManagement"),
+                .linkedFramework("SystemConfiguration")
             ]
         ),
         .executableTarget(
             name: "StatBarSMCHelper",
-            dependencies: ["SMCCore"],
+            dependencies: ["SMCCore", "CHIDBridge"],
             linkerSettings: [.linkedFramework("IOKit")]
         )
     ],
