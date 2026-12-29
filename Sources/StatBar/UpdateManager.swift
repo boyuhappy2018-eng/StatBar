@@ -352,10 +352,18 @@ final class UpdateManager: ObservableObject {
         req.setValue("StatBar-Updater", forHTTPHeaderField: "User-Agent")
         req.timeoutInterval = 15
 
-        let (data, response) = try await URLSession.shared.data(for: req)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw UpdateError.network("GitHub API returned an unexpected response.")
+        if let (data, response) = try? await URLSession.shared.data(for: req),
+           let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+           let parsed = try? parseReleaseJSON(data) {
+            return parsed
         }
+
+        // Fallback when api.github.com is rate-limited (HTTP 403/429 on shared/proxy IPs):
+        // resolve the latest tag via the public GitHub Releases web redirect.
+        return try await fetchLatestReleaseViaRedirect()
+    }
+
+    nonisolated private static func parseReleaseJSON(_ data: Data) throws -> ReleaseInfo {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tag = root["tag_name"] as? String,
               let htmlStr = root["html_url"] as? String,
@@ -389,6 +397,46 @@ final class UpdateManager: ObservableObject {
             tagName: tag, version: version, title: title, notes: notes,
             htmlURL: htmlURL, dmgURL: dmgURL, dmgSize: dmgSize,
             sha256URL: shaURL, publishedAt: published
+        )
+    }
+
+    nonisolated private static func fetchLatestReleaseViaRedirect() async throws -> ReleaseInfo {
+        let webLatest = URL(string: "https://github.com/\(repoSlug)/releases/latest")!
+        var req = URLRequest(url: webLatest)
+        req.httpMethod = "HEAD"
+        req.setValue("StatBar-Updater", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = 15
+
+        let (_, response) = try await URLSession.shared.data(for: req)
+        guard let http = response as? HTTPURLResponse,
+              (200...399).contains(http.statusCode),
+              let finalURL = http.url else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            throw UpdateError.network("Unable to reach GitHub Releases (HTTP \(code)).")
+        }
+
+        let marker = "/releases/tag/"
+        guard let range = finalURL.path.range(of: marker) else {
+            throw UpdateError.invalidRelease
+        }
+        let tag = String(finalURL.path[range.upperBound...]).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !tag.isEmpty else { throw UpdateError.invalidRelease }
+
+        let version = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+        let dmgName = "StatBar-\(version)-AppleSilicon.dmg"
+        let dmgURL = URL(string: "https://github.com/\(repoSlug)/releases/download/\(tag)/\(dmgName)")
+        let shaURL = URL(string: "https://github.com/\(repoSlug)/releases/download/\(tag)/\(dmgName).sha256")
+
+        return ReleaseInfo(
+            tagName: tag,
+            version: version,
+            title: "StatBar \(version) for Apple Silicon",
+            notes: "Resolved via GitHub Releases (API rate limit fallback). Click GitHub to view full release notes.",
+            htmlURL: finalURL,
+            dmgURL: dmgURL,
+            dmgSize: nil,
+            sha256URL: shaURL,
+            publishedAt: nil
         )
     }
 
