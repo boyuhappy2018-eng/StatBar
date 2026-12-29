@@ -209,19 +209,37 @@ final class SystemMonitor: ObservableObject {
         gpu = snapshot.gpu
         sensors = snapshot.sensors
         fans = snapshot.fans
-        lastUpdated = Date()
+        let now = Date()
+        lastUpdated = now
 
-        append(&cpuHistory, value: cpuUsage)
-        append(&memoryHistory, value: memory.usagePercent)
+        append(&cpuHistory, value: cpuUsage, at: now)
+        append(&memoryHistory, value: memory.usagePercent, at: now)
         if let hottest = hottestTemperature {
-            append(&temperatureHistory, value: hottest)
+            append(&temperatureHistory, value: hottest, at: now)
         }
-        append(&networkDownHistory, value: network.downloadPerSecond)
-        append(&networkUpHistory, value: network.uploadPerSecond)
+        append(&networkDownHistory, value: network.downloadPerSecond, at: now)
+        append(&networkUpHistory, value: network.uploadPerSecond, at: now)
     }
 
-    private func append(_ history: inout [HistoryPoint], value: Double) {
-        history.append(HistoryPoint(date: Date(), value: value))
+    private func append(_ history: inout [HistoryPoint], value: Double, at now: Date) {
+        let interval = max(1.0, settings.value.refreshInterval)
+        let windowSeconds = max(120.0, 180.0 * interval)
+        let sleepGapThreshold = max(60.0, interval * 15.0)
+
+        // If the Mac slept/woke (or clock jumped backwards), drop stale pre-sleep points
+        // so the chart doesn't stretch across hours of flat empty space.
+        if let lastDate = history.last?.date {
+            let gap = now.timeIntervalSince(lastDate)
+            if gap > sleepGapThreshold || gap < 0 {
+                history.removeAll(keepingCapacity: true)
+            }
+        }
+
+        history.append(HistoryPoint(date: now, value: value))
+        let cutoff = now.addingTimeInterval(-windowSeconds)
+        if let firstValid = history.firstIndex(where: { $0.date >= cutoff }), firstValid > 0 {
+            history.removeFirst(firstValid)
+        }
         if history.count > 180 { history.removeFirst(history.count - 180) }
     }
 

@@ -437,15 +437,13 @@ private struct OverviewView: View {
                     HistoryChart(points: monitor.memoryHistory, color: spec.secondaryAccent, domain: 0...100, label: "Memory %")
                         .frame(height: 95)
                 case .network:
-                    Chart {
-                        ForEach(monitor.networkDownHistory) { point in
-                            LineMark(x: .value("Time", point.date), y: .value("Down", point.value)).foregroundStyle(spec.accent)
-                        }
-                        ForEach(monitor.networkUpHistory) { point in
-                            LineMark(x: .value("Time", point.date), y: .value("Up", point.value)).foregroundStyle(spec.secondaryAccent)
-                        }
-                    }
-                    .chartXAxis(.hidden).chartYAxis(.hidden)
+                    NetworkHistoryChart(
+                        downPoints: monitor.networkDownHistory,
+                        upPoints: monitor.networkUpHistory,
+                        downColor: spec.accent,
+                        upColor: spec.secondaryAccent,
+                        showYAxis: false
+                    )
                     .frame(height: 95)
                 }
             }
@@ -541,8 +539,9 @@ private struct CPUView: View {
                     Picker("Sort", selection: $processSort) {
                         ForEach(ProcessSort.allCases) { item in Text(item.rawValue).tag(item) }
                     }
+                    .labelsHidden()
                     .pickerStyle(.segmented)
-                    .frame(width: 130)
+                    .frame(width: 128)
                 }
                 ForEach(sortedProcesses.prefix(10)) { process in
                     HStack {
@@ -668,11 +667,18 @@ private struct NetworkView: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text("Throughput History").font(.subheadline.weight(.semibold))
-                Chart {
-                    ForEach(monitor.networkDownHistory) { point in LineMark(x: .value("Time", point.date), y: .value("Download", point.value)).foregroundStyle(spec.accent) }
-                    ForEach(monitor.networkUpHistory) { point in LineMark(x: .value("Time", point.date), y: .value("Upload", point.value)).foregroundStyle(spec.secondaryAccent) }
-                }.chartXAxis(.hidden).frame(height: 140)
-                HStack { Label("Download", systemImage: "arrow.down").foregroundStyle(spec.accent); Label("Upload", systemImage: "arrow.up").foregroundStyle(spec.secondaryAccent) }.font(.caption)
+                NetworkHistoryChart(
+                    downPoints: monitor.networkDownHistory,
+                    upPoints: monitor.networkUpHistory,
+                    downColor: spec.accent,
+                    upColor: spec.secondaryAccent,
+                    showYAxis: true
+                )
+                .frame(height: 145)
+                HStack(spacing: 14) {
+                    Label("Download", systemImage: "arrow.down").foregroundStyle(spec.accent)
+                    Label("Upload", systemImage: "arrow.up").foregroundStyle(spec.secondaryAccent)
+                }.font(.caption)
             }.themedCard()
 
             VStack(alignment: .leading, spacing: 8) {
@@ -1064,9 +1070,9 @@ private struct TimeWeatherView: View {
                     Text("Next 24 Hours").font(.headline)
                     Chart(monitor.weather.hourly) { hour in
                         LineMark(x: .value("Time", hour.date), y: .value("Temperature", hour.temperature))
-                            .foregroundStyle(spec.accent).interpolationMethod(.catmullRom)
+                            .foregroundStyle(spec.accent).interpolationMethod(.monotone)
                         AreaMark(x: .value("Time", hour.date), y: .value("Temperature", hour.temperature))
-                            .foregroundStyle(spec.accent.opacity(0.14))
+                            .foregroundStyle(spec.accent.opacity(0.14)).interpolationMethod(.monotone)
                     }.chartXAxis { AxisMarks(values: .stride(by: .hour, count: 6)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.hour()) } }.frame(height: 115)
                 }.themedCard()
             }
@@ -1439,12 +1445,85 @@ private struct HistoryChart: View {
     let color: Color
     let domain: ClosedRange<Double>?
     let label: String
+
     var body: some View {
         Chart(points) { point in
             AreaMark(x: .value("Time", point.date), y: .value(label, point.value))
-                .foregroundStyle(LinearGradient(colors: [color.opacity(0.35), color.opacity(0.02)], startPoint: .top, endPoint: .bottom))
-            LineMark(x: .value("Time", point.date), y: .value(label, point.value)).foregroundStyle(color).interpolationMethod(.catmullRom)
-        }.chartXAxis(.hidden).chartYAxis(.hidden).ifLet(domain) { view, range in view.chartYScale(domain: range) }
+                .foregroundStyle(LinearGradient(colors: [color.opacity(0.32), color.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+                .interpolationMethod(.monotone)
+            LineMark(x: .value("Time", point.date), y: .value(label, point.value))
+                .foregroundStyle(color)
+                .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                .interpolationMethod(.monotone)
+        }
+        .chartXAxis(.hidden)
+        .chartYAxis(.hidden)
+        .ifLet(domain) { view, range in view.chartYScale(domain: range) }
+        .chartPlotStyle { plot in plot.clipped() }
+    }
+}
+
+private struct NetworkHistoryChart: View {
+    let downPoints: [HistoryPoint]
+    let upPoints: [HistoryPoint]
+    let downColor: Color
+    let upColor: Color
+    let showYAxis: Bool
+
+    private var yMax: Double {
+        let peak = max(downPoints.map(\.value).max() ?? 0, upPoints.map(\.value).max() ?? 0)
+        return max(1_024, peak * 1.15)
+    }
+
+    var body: some View {
+        Chart {
+            ForEach(downPoints) { point in
+                AreaMark(
+                    x: .value("Time", point.date),
+                    y: .value("Rate", point.value),
+                    series: .value("Series", "Download")
+                )
+                .foregroundStyle(LinearGradient(colors: [downColor.opacity(0.24), downColor.opacity(0.01)], startPoint: .top, endPoint: .bottom))
+                .interpolationMethod(.monotone)
+
+                LineMark(
+                    x: .value("Time", point.date),
+                    y: .value("Rate", point.value),
+                    series: .value("Series", "Download")
+                )
+                .foregroundStyle(downColor)
+                .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                .interpolationMethod(.monotone)
+            }
+            ForEach(upPoints) { point in
+                LineMark(
+                    x: .value("Time", point.date),
+                    y: .value("Rate", point.value),
+                    series: .value("Series", "Upload")
+                )
+                .foregroundStyle(upColor)
+                .lineStyle(StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+                .interpolationMethod(.monotone)
+            }
+        }
+        .chartXAxis(.hidden)
+        .chartYScale(domain: 0...yMax)
+        .chartYAxis {
+            if showYAxis {
+                AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { value in
+                    AxisGridLine().foregroundStyle(Color.primary.opacity(0.08))
+                    if let rate = value.as(Double.self) {
+                        AxisValueLabel {
+                            Text("\(Formatters.compactRateString(rate))/s")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .chartPlotStyle { plot in plot.clipped() }
+        .padding(.vertical, showYAxis ? 4 : 0)
     }
 }
 
